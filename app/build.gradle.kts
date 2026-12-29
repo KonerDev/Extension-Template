@@ -162,11 +162,29 @@ tasks.named("preBuild").configure {
 
 // Shared config for the extension zip, parameterized by variant so debug and release
 // each get their own task that also cleans the "output" folder and pulls in the right APK.
-fun registerPackageTask(taskName: String, assembleTaskName: String) {
+fun registerPackageTask(taskName: String, assembleTaskName: String, isDebug: Boolean = false) {
+    val debugManifestTask = if (isDebug) {
+        tasks.register("prepareDebugManifest" + taskName.replaceFirstChar { it.uppercase() }) {
+            val sourceManifest = File(rootDir, "manifest.json")
+            val debugManifestFile = layout.buildDirectory.file("debug-extension-package/manifest.json")
+            inputs.file(sourceManifest)
+            outputs.file(debugManifestFile)
+            doLast {
+                val json = Gson().fromJson(sourceManifest.readText(), JsonObject::class.java)
+                json.addProperty("debug", true)
+                val output = debugManifestFile.get().asFile
+                output.parentFile.mkdirs()
+                output.writeText(Gson().toJson(json))
+            }
+        }
+    } else null
+
     tasks.register<Zip>(taskName) {
         outputs.upToDateWhen { false }
         description = "Assembles ($assembleTaskName) and archives the extension into a single ZIP file."
         group = "build"
+
+        debugManifestTask?.let { dependsOn(it) }
 
         // Ensures a single gradlew invocation builds the APK first, then packages it.
         dependsOn(assembleTaskName)
@@ -195,6 +213,14 @@ fun registerPackageTask(taskName: String, assembleTaskName: String) {
         if (!manifest.exists()) {
             throw GradleException("No manifest.json file not found")
         }
+
+        // Debug builds are marked in their packaged manifest.json so Xed-Editor can expose debug behavior.
+        val packagedManifest =
+            if (isDebug) {
+                layout.buildDirectory.file("debug-extension-package/manifest.json")
+            } else {
+                manifest
+            }
 
         val manifestJson: JsonObject by lazy {
             val text = manifest.readText()
@@ -230,7 +256,7 @@ fun registerPackageTask(taskName: String, assembleTaskName: String) {
             eachFile { path = name }
         }
         includeEmptyDirs = false
-        from(manifest) { into("") }
+        from(packagedManifest) { into("") }
         from(iconFile) { into("") }
         from(readmeFile) { into("") }
         from(changelogFile) { into("") }
@@ -240,5 +266,5 @@ fun registerPackageTask(taskName: String, assembleTaskName: String) {
     }
 }
 
-registerPackageTask("buildExtensionRelease", "assembleRelease")
-registerPackageTask("buildExtensionDebug", "assembleDebug")
+registerPackageTask("buildExtensionRelease", "assembleRelease", isDebug = false)
+registerPackageTask("buildExtensionDebug", "assembleDebug", isDebug = true)
